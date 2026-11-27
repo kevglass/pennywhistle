@@ -141,6 +141,7 @@ details > summary { cursor: pointer; font-weight: 600; }
 .tab-pane { min-width: 0; }
 .tabview { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 8px; box-shadow: var(--shadow); overflow-x: auto; }
 .score-wrap { position: relative; min-width: 300px; }
+.fit-box { overflow: hidden; } /* Fit screen: holds the shrunk score at its shrunk size (see TabView.render) */
 .score-wrap svg { display: block; color: var(--ink); cursor: pointer; }
 .score-wrap svg path, .score-wrap svg text { fill: currentColor; }
 .score-wrap svg .abcjs-staff path, .score-wrap svg .abcjs-staff-extra path { fill: currentColor; }

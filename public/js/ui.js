@@ -1,4 +1,4 @@
-import { holesSVG, beatsLabel, getTabStyle, setTabStyle, getShowNoteNames, setShowNoteNames, isTouch, getLargeScore, setLargeScore, INSTRUMENTS, getInstrument, setInstrument } from './render.js';
+import { holesSVG, beatsLabel, getTabStyle, setTabStyle, getShowNoteNames, setShowNoteNames, isTouch, getLargeScore, setLargeScore, setFitScreen, INSTRUMENTS, getInstrument, setInstrument } from './render.js';
 import { fingerNumbers, markFor } from './core.js';
 import { chordDiagramSVG, CHORD_INSTRUMENTS, getChordInstrument, setChordInstrument } from './guitar.js';
 
@@ -208,7 +208,9 @@ function playerToggle() {
   return `<button class="btn player-toggle" type="button" aria-pressed="${!collapsed}" aria-label="${label}" title="${label}">♪ Player</button>`;
 }
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.player-toggle')) setPlayerCollapsed(!playerCollapsed());
+  if (!e.target.closest('.player-toggle')) return;
+  setPlayerCollapsed(!playerCollapsed());
+  document.dispatchEvent(new Event('pw-head-size')); // the room under the header changed (Fit screen re-fits)
 });
 
 // ---- score zoom: a larger score on touch screens, where it can be hard to read (remembered)
@@ -222,6 +224,7 @@ document.addEventListener('click', (e) => {
   const btn = e.target.closest('.score-zoom');
   if (!btn) return;
   setLargeScore(!getLargeScore());
+  setFitScreen(false); // a size picked here replaces Fit screen
   btn.outerHTML = zoomButton();
   document.dispatchEvent(new Event('pw-score-size'));
 });

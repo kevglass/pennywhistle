@@ -61,33 +61,84 @@ export function getLargeScore() {
 }
 export function setLargeScore(on) { try { localStorage.setItem(LARGE_SCORE_KEY, on ? '1' : '0'); } catch { /* storage blocked */ } }
 const getScoreScale = () => (getLargeScore() ? LARGE_SCALE : 1);
+// "Fit screen" (the tune page's More menu): the whole tune, music and tab, shrunk to fit on one screen
+const FIT_SCREEN_KEY = 'pw-fit-screen';
+export function getFitScreen() { try { return localStorage.getItem(FIT_SCREEN_KEY) === '1'; } catch { return false; } }
+export function setFitScreen(on) { try { localStorage.setItem(FIT_SCREEN_KEY, on ? '1' : '0'); } catch { /* storage blocked */ } }
+const MIN_FIT = 0.25; // smaller than this can't be read: let the tune scroll instead
 
 const registerMark = (it) => markFor(it.holes, it.register);
 
 export class TabView {
-  /** scale: a fixed score size (e.g. 1 for the PDF); by default the one picked in the player settings. */
-  constructor(container, { onSelect, scale } = {}) {
+  /**
+   * scale: a fixed score size (e.g. 1 for the PDF); by default the one picked in the player settings.
+   * fit: () => the screen height (px) the whole tune should fit in, or 0 to show it at its usual size.
+   */
+  constructor(container, { onSelect, scale, fit } = {}) {
     this.container = container;
     this.onSelect = onSelect || (() => {});
     this.scale = scale;
+    this.fit = fit;
+    this.fitScale = 1;
     this.selected = -1;
     this.items = [];
   }
 
   render(displayAbc) {
+    this.fitScale = 1;
+    const avail = this.fit ? this.fit() : 0;
+    if (!avail) return this.draw(displayAbc);
+    // Fit screen: engrave the tune wider than the pane (more bars a line, so fewer lines), then shrink the
+    // music and tab together to the pane's width. Scale s makes the height roughly s² of the full size,
+    // so each try corrects s by the square root of how far off it was.
+    const c = this.container, cs = getComputedStyle(c);
+    const innerW = c.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const target = avail - (c.offsetHeight - c.clientHeight) - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    let s = 1, h = 0, result = null;
+    for (let tries = 0; tries < 5; tries++) {
+      result = this.draw(displayAbc, s, innerW);
+      h = this.wrap ? this.wrap.offsetHeight : 0;
+      if (!result || !h) return result;
+      const over = target / (h * s); // < 1: too tall
+      if (over >= 1 && (s === 1 || over < 1.06)) break; // fits, without much room to spare
+      const next = Math.max(MIN_FIT, Math.min(1, s * Math.sqrt(over) * 0.98));
+      if (next === s) break;
+      s = next;
+    }
+    // still a little too tall: shrink further at this layout, centred
+    const k = Math.max(MIN_FIT, Math.min(s, target / h));
+    if (k === 1) return result;
+    const wrap = this.wrap, box = document.createElement('div');
+    box.className = 'fit-box';
+    box.style.height = `${Math.ceil(h * k)}px`;
+    c.insertBefore(box, wrap);
+    box.appendChild(wrap);
+    wrap.style.transformOrigin = '0 0';
+    wrap.style.transform = `scale(${k})`;
+    if (k < s) wrap.style.marginLeft = `${(innerW - (innerW / s) * k) / 2}px`;
+    this.fitScale = k;
+    return result;
+  }
+
+  /** Engrave the score and lay the tab under it. fitWidth: the pane width when fitting the screen; s: the
+   *  scale it will be shown at, so it's engraved 1/s times as wide (and the score's own scale is 1). */
+  draw(displayAbc, s = 1, fitWidth = 0) {
     const c = this.container;
     c.innerHTML = '';
     c.classList.add('tabview');
     const wrap = document.createElement('div');
     wrap.className = 'score-wrap';
+    if (fitWidth) wrap.style.width = `${fitWidth / s}px`;
     c.appendChild(wrap);
     const scoreEl = document.createElement('div');
     wrap.appendChild(scoreEl);
 
     // a larger score is engraved at a narrower width (so fewer bars a line), then scaled up to fit
-    const scale = this.scale != null ? this.scale : getScoreScale();
-    const width = Math.max(300, c.clientWidth || 900) / scale;
-    const perLine = width < 300 ? 1 : width < 560 ? 2 : width < 860 ? 3 : 4;
+    const scale = fitWidth ? 1 : (this.scale != null ? this.scale : getScoreScale());
+    const width = Math.max(300, fitWidth ? (fitWidth + 16) / s : (c.clientWidth || 900)) / scale;
+    // (when fitting the screen, wide layouts keep adding bars a line: that's what makes the tune shorter)
+    const perLine = fitWidth ? Math.max(1, 1 + Math.floor((width - 40) / 260))
+      : width < 300 ? 1 : width < 560 ? 2 : width < 860 ? 3 : 4;
     // the title stays its usual size (scaled up, it would run off the narrow score); abcjs' defaults are 20 and 16
     const abc = scale === 1 ? displayAbc : displayAbc.replace(/^(X:.*\n)?/,
       (x) => `${x}%%titlefont "Times New Roman" ${+(20 / scale).toFixed(1)}\n%%subtitlefont "Times New Roman" ${+(16 / scale).toFixed(1)}\n`);
@@ -227,8 +278,9 @@ export class TabView {
 
     // click on the engraved score -> nearest note on that line
     svg.addEventListener('click', (e) => {
-      const y = e.clientY - wrap.getBoundingClientRect().top;
-      const x = e.clientX - wrap.getBoundingClientRect().left;
+      // (screen px; the tab is laid out unscaled, so undo Fit screen's shrinking)
+      const y = (e.clientY - wrap.getBoundingClientRect().top) / this.fitScale;
+      const x = (e.clientX - wrap.getBoundingClientRect().left) / this.fitScale;
       const box = this.lineBoxes.find((b) => y >= b.top - 20 && y <= b.bottom);
       if (!box) return;
       let best = null;

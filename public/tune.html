@@ -57,6 +57,7 @@
         <div class="menu">
           <button class="btn mp3" type="button" title="The tune as Play sounds it: the current tempo and instrument, with the chords if they are on">Download MP3</button>
           <a class="btn" id="json" href="#" download>Download JSON</a>
+          <button class="btn" id="fit" type="button" aria-pressed="false" title="Shrink the music and tab so the whole tune fits on the screen">Fit screen</button>
           <button class="btn" id="print" type="button">Print</button>
           <button class="btn danger" id="delete" type="button">Delete</button>
         </div>
@@ -81,7 +82,7 @@
 
 <script type="module">
 import { buildDisplayAbc } from './js/core.js';
-import { TabView, Player, tone, defaultBpm } from './js/render.js';
+import { TabView, Player, tone, defaultBpm, getFitScreen, setFitScreen } from './js/render.js';
 import { CHORD_INSTRUMENTS, getChordInstrument } from './js/guitar.js';
 import { renderPages, showPages } from './js/originals.js';
 import { $, api, esc, topbar, renderNow, renderChordList, originalSources, tabStyleControl, instrumentControl, chordInstrumentControl, errorHTML, loginUrl, tuneRoute, isMuted, licenseBadge, checkLicense, showLicenseDialog, setFavourite, deleteTune, messageDialog, createDialog } from './js/ui.js';
@@ -91,7 +92,14 @@ const params = new URLSearchParams(location.search);
 const id = params.get('id');
 const owner = params.get('owner'); // set for a friend's or a public domain tune, which is read-only
 
+// Fit screen: the room between the header and the footer, for the whole tune
+const fitHeight = () => {
+  if (!getFitScreen()) return 0;
+  const foot = document.querySelector('.site-footer');
+  return window.innerHeight - $('#top').offsetHeight - (foot ? foot.offsetHeight : 0) - 12;
+};
 const view = new TabView($('#tab'), {
+  fit: fitHeight,
   onSelect: (item, i, ctx) => {
     renderNow($('#now'), item, ctx);
     if (ctx.source !== 'play') player.pick(i);
@@ -270,6 +278,25 @@ function drawChords() {
 chordInstrumentControl($('#guitar'), $('#chord-instrument'), () => { drawChords(); if (player.playing) startPlay(); });
 $('#print').addEventListener('click', () => window.print());
 
+// Fit screen (More menu, remembered): shrink the music and tab so the whole tune fits on the screen
+function showFit() {
+  const on = getFitScreen();
+  $('#fit').setAttribute('aria-pressed', String(on));
+  $('#fit').textContent = on ? '✓ Fit screen' : 'Fit screen';
+}
+showFit();
+document.addEventListener('pw-score-size', showFit); // the top bar's zoom button turns it off
+$('#fit').addEventListener('click', () => {
+  setFitScreen(!getFitScreen());
+  showFit();
+  $('#fit').closest('details').open = false;
+  if (!displayAbc) return;
+  view.render(displayAbc);
+  // bring the whole tune into view, just under the header
+  if (getFitScreen()) window.scrollTo(0, Math.max(0, $('#tab').getBoundingClientRect().top + window.pageYOffset - $('#top').offsetHeight - 6));
+});
+document.addEventListener('pw-head-size', () => { if (getFitScreen() && displayAbc) view.render(displayAbc); });
+
 // Share: copy this tune into a friend's library, where it becomes their own tune.
 $('#share').addEventListener('click', async () => {
   const dlg = createDialog('license-dialog license-card');
@@ -318,13 +345,17 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') { view.step(-1); e.preventDefault(); }
   if (e.key === ' ') { $('#play').click(); e.preventDefault(); }
 });
-// Re-lay out only when the width changes (phones fire resize as the address bar slides).
-let rt, lastWidth = $('#tab').clientWidth;
+// Re-lay out only when the width changes (phones fire resize as the address bar slides), or with
+// Fit screen on, when the height changes by more than the address bar.
+let rt, lastWidth = $('#tab').clientWidth, lastHeight = window.innerHeight;
 window.addEventListener('resize', () => {
   clearTimeout(rt);
   rt = setTimeout(() => {
-    const w = $('#tab').clientWidth;
-    if (w !== lastWidth && displayAbc) { lastWidth = w; view.render(displayAbc); }
+    const w = $('#tab').clientWidth, h = window.innerHeight;
+    if (!displayAbc || (w === lastWidth && !(getFitScreen() && Math.abs(h - lastHeight) > 100))) return;
+    lastWidth = w;
+    lastHeight = h;
+    view.render(displayAbc);
   }, 250);
 });
 </script>
