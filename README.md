@@ -21,6 +21,17 @@ Turn sheet music (PDF or photos/scans) into easy-to-follow **D tin whistle tabla
 
 Any web host with **PHP 8.1+** (Apache or nginx). The pages are static HTML/JS. One small PHP endpoint saves tunes as files and calls the Claude API, which keeps the API key off the browser. No Node, no database and no build step on the server.
 
+## Browser support
+
+The app runs on browsers back to **Safari 12** (iOS 12, e.g. 12.5.7 on older iPhones and iPads). The JavaScript is served as written, with no build step to translate it, so it has to stay within what Safari 12 understands:
+
+- No `?.`, `??`, `??=`, `||=` or `&&=`, and no top-level `await` in page scripts (wrap it in `(async () => { ... })()`). Any of these stops the whole page's script from loading, leaving a blank page. `./deploy.sh` refuses to deploy if it finds the operators.
+- No class fields, no regex lookbehind, and no newer built-ins (`replaceAll`, `.at()`, `structuredClone`, `Object.hasOwn`, `Blob.arrayBuffer()` and so on) without a fallback.
+- Pop-ups are made with `createDialog()` from `js/ui.js`, which stands in for `<dialog>` where the browser has none (before Safari 15.4).
+- Web Audio has the older `webkit` form there: `decodeAudioData` and `startRendering` go through the helpers in `js/render.js` that work with both.
+
+On Safari 12, **Download PDF** and showing an original PDF don't work: the bundled jsPDF and pdf.js need a newer browser. Those buttons show an error message instead. Rows of buttons also sit closer together, because flexbox `gap` only arrived in Safari 14.1.
+
 ## Local development
 
 ```bash

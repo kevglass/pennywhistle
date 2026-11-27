@@ -98,9 +98,9 @@ const COLUMNS = [
   { id: 'title', label: 'Title', value: (t) => t.title || null },
   { id: 'key', label: 'Key', value: (t) => t.key || null },
   { id: 'meter', label: 'Meter', cls: 'wide-only', value: (t) => t.meter || null },
-  { id: 'bars', label: 'Bars', cls: 'num', value: (t) => t.measures ?? null },
+  { id: 'bars', label: 'Bars', cls: 'num', value: (t) => (t.measures == null ? null : t.measures) },
   { id: 'license', label: 'License', value: (t) => (t.license ? LICENSE_ORDER.indexOf(t.license.status) : null) },
-  { id: 'chords', label: 'Chords', cls: 'wide-only', value: (t) => t.chords?.length || null },
+  { id: 'chords', label: 'Chords', cls: 'wide-only', value: (t) => (t.chords && t.chords.length) || null },
   { id: 'updated', label: 'Updated', cls: 'wide-only', value: (t) => t.updatedAt || null },
 ];
 // Every table follows the same sort; clicking a heading sorts by it, clicking again reverses it.
@@ -118,7 +118,7 @@ function bySort(a, b) {
 
 // Searching covers every tune you can see; a friend's name or email finds all their tunes.
 const matches = (q, t, owner = {}) => !q || [t.title, t.composer, t.key, t.meter, ...(t.chords || []), owner.name, owner.email,
-  t.license && LICENSE_STATUS[t.license.status]?.label, t.license?.license]
+  t.license && (LICENSE_STATUS[t.license.status] || {}).label, t.license && t.license.license]
   .join(' ').toLowerCase().includes(q);
 
 function section(heading, tunes, emptyText, q) {
@@ -139,7 +139,7 @@ function draw() {
   $('#empty').hidden = !empty;
   if (empty) { $('#list').innerHTML = ''; return; }
   // Favourites come first, and are left out of the sections below.
-  const notFav = (owner) => (t) => !isFav(t, owner ?? t.owner);
+  const notFav = (owner) => (t) => !isFav(t, owner != null ? owner : t.owner);
   const owners = (t) => lib.friends.find((f) => f.sub === t.owner) || (t.owner ? { name: 'public domain' } : {});
   const favs = lib.favourites.filter((t) => matches(q, t, owners(t))).sort(bySort).map((t) => row(t, t.owner, { from: true }));
   let html = favs.length ? section('Favourites', favs, '', q) : '';
@@ -163,7 +163,7 @@ $('#q').addEventListener('input', draw);
 const findTune = (id, owner) => lib.favourites.find((x) => (x.owner || '') === (owner || '') && x.id === id)
   || findListed(id, owner);
 // The same tune in its usual section (not the favourites).
-const findListed = (id, owner) => (owner ? lib.friends.find((f) => f.sub === owner)?.tunes : lib.mine)?.find((x) => x.id === id)
+const findListed = (id, owner) => ((owner ? (lib.friends.find((f) => f.sub === owner) || {}).tunes : lib.mine) || []).find((x) => x.id === id)
   || (owner && lib.publicDomain.find((x) => x.owner === owner && x.id === id));
 
 $('#list').addEventListener('click', async (e) => {
@@ -176,7 +176,8 @@ $('#list').addEventListener('click', async (e) => {
     const before = lib.favourites;
     lib.favourites = on ? [...before, Object.assign(t, { owner: owner || undefined })] : before.filter((f) => favKey(f, f.owner) !== favKey(t, owner));
     draw();
-    document.querySelector(`.fav-star[data-id="${CSS.escape(id)}"][data-owner="${CSS.escape(owner)}"]`)?.focus();
+    const star = document.querySelector(`.fav-star[data-id="${CSS.escape(id)}"][data-owner="${CSS.escape(owner)}"]`);
+    if (star) star.focus();
     try {
       await setFavourite(id, owner, on);
     } catch (err) {
@@ -208,7 +209,8 @@ $('#list').addEventListener('click', async (e) => {
     sort = { by, desc: by === sort.by && !sort.desc };
     try { localStorage.setItem(SORT_KEY, JSON.stringify(sort)); } catch { /* storage blocked */ }
     draw();
-    document.querySelector(`button[data-sort="${by}"]`)?.focus();
+    const sortBtn = document.querySelector(`button[data-sort="${by}"]`);
+    if (sortBtn) sortBtn.focus();
     return;
   }
   const badge = e.target.closest('.show-license');
@@ -243,17 +245,20 @@ $('#list').addEventListener('click', async (e) => {
   if (tr && !e.target.closest('a') && !getSelection().toString()) location.href = tr.dataset.href;
 });
 api('config').then((c) => { canCheck = !!c.licenseCheck; if (loaded) draw(); }).catch(() => {});
-try {
-  lib = { publicDomain: [], favourites: [], ...(await api('library')) };
-  // A favourite listed in another section too is the same tune: share the object, so a license check shows in both.
-  lib.favourites = lib.favourites.map((f) => {
-    const t = findListed(f.id, f.owner);
-    return t ? Object.assign(t, { owner: f.owner }) : f;
-  });
-  loaded = true;
-  draw();
-}
-catch (e) { $('#list').innerHTML = `<p>${errorHTML(e, 'Could not load the library')}</p>`; }
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try {
+    lib = { publicDomain: [], favourites: [], ...(await api('library')) };
+    // A favourite listed in another section too is the same tune: share the object, so a license check shows in both.
+    lib.favourites = lib.favourites.map((f) => {
+      const t = findListed(f.id, f.owner);
+      return t ? Object.assign(t, { owner: f.owner }) : f;
+    });
+    loaded = true;
+    draw();
+  }
+  catch (e) { $('#list').innerHTML = `<p>${errorHTML(e, 'Could not load the library')}</p>`; }
+})();
 </script>
 </body>
 </html>

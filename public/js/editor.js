@@ -239,7 +239,7 @@ function syncPages() {
   $('#thumbs').innerHTML = uploads.map((u, i) => `<div class="thumb-file">
       <div class="thumb-file-head"><span title="${esc(u.file.name || '')}">${esc(u.file.name || 'File ' + (i + 1))}</span>
         <button class="btn compact" type="button" data-remove="${i}" aria-label="Remove ${esc(u.file.name || 'file ' + (i + 1))}">✕</button></div>
-      <div class="thumb-pages">${u.pages.map((p) => `<figure class="page"><img alt="${esc(p.label)}" src="${p.thumb ??= p.canvas.toDataURL('image/jpeg', 0.6)}"><figcaption>${esc(p.label)}</figcaption></figure>`).join('')}</div>
+      <div class="thumb-pages">${u.pages.map((p) => `<figure class="page"><img alt="${esc(p.label)}" src="${p.thumb || (p.thumb = p.canvas.toDataURL('image/jpeg', 0.6))}"><figcaption>${esc(p.label)}</figcaption></figure>`).join('')}</div>
     </div>`).join('');
   $('#drop-label').textContent = pages.length ? 'Add more pages' : 'Choose PDF or image files';
   $('#done-upload').disabled = !pages.length;
@@ -325,7 +325,7 @@ const singlePdf = () => originalFiles.length === 1 && originalFiles[0].type === 
 async function pdfPayload() {
   if (!singlePdf()) return [];
   const src = originalFiles[0];
-  const buf = new Uint8Array(src.url ? await (await fetch(src.url)).arrayBuffer() : await src.arrayBuffer());
+  const buf = new Uint8Array(src.url ? await (await fetch(src.url)).arrayBuffer() : await new Response(src).arrayBuffer()); // (Blob.arrayBuffer needs Safari 14)
   let bin = '';
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return [{ name: src.name || 'music.pdf', data: btoa(bin) }];
@@ -374,7 +374,7 @@ $('#read').addEventListener('click', async () => {
     const secs = Math.round((Date.now() - started) / 1000);
     $('#status').innerHTML = done.model === 'musescore-pdf'
       ? 'Read straight from the MuseScore PDF (no AI needed).'
-        + (done.warnings?.length ? ` <span class="error">${esc(done.warnings.join(' '))}</span>` : '')
+        + (done.warnings && done.warnings.length ? ` <span class="error">${esc(done.warnings.join(' '))}</span>` : '')
       : `Done in ${secs}s. Process it again to get a fresh reading.`;
     summary('convert', 'Music processed');
     $('#review-hint').innerHTML = (done.truncated ? '<span class="error">The output was cut short; check the last bars.</span> ' : '')
@@ -413,7 +413,7 @@ $('#save').addEventListener('click', async () => {
     const msg = e instanceof TypeError
       ? `the request did not reach the server (${e.message}). Check your connection and try again.`
       : e.message;
-    const dup = e.data?.duplicate; // the same piece is already in the library
+    const dup = e.data && e.data.duplicate; // the same piece is already in the library
     if (e.signIn) $('#save-status').innerHTML = errorHTML(e, '', { newTab: true });
     else if (dup) $('#save-status').innerHTML = `<span class="error">Not saved: ${esc(msg)}, and a piece is kept only once.</span> <a href="tune.html?id=${encodeURIComponent(dup.id)}" target="_blank" rel="noopener">Open “${esc(dup.title)}”</a>`;
     else messageDialog('Could not save', msg.charAt(0).toUpperCase() + msg.slice(1));
@@ -442,7 +442,7 @@ $('#save').addEventListener('click', async () => {
       <p style="margin:0">Adding new tunes is turned off for your account. You can still open, edit and delete the tunes you have.</p>
       ${me.uploadRequestedAt ? requested(me.uploadRequestedAt) : '<div><button class="btn primary" id="request-uploads" type="button">Request upload access</button></div>'}
     </section>`);
-    $('#request-uploads')?.addEventListener('click', async (e) => {
+    if ($('#request-uploads')) $('#request-uploads').addEventListener('click', async (e) => {
       e.target.disabled = true;
       try {
         const { requestedAt } = await api('auth/upload-request', { method: 'POST' });
@@ -463,14 +463,14 @@ $('#save').addEventListener('click', async () => {
       $('#cancel').href = `tune.html?id=${encodeURIComponent(existing.id)}`;
       $('#abc').value = existing.abc;
       $('#title').value = existing.title;
-      $('#chords').value = existing.settings?.chordMode || 'auto';
+      $('#chords').value = (existing.settings || {}).chordMode || 'auto';
       transcription = existing.transcription || null;
-      summary('upload', existing.originals?.length ? 'Original pages' : 'No original pages kept');
+      summary('upload', (existing.originals || []).length ? 'Original pages' : 'No original pages kept');
       summary('convert', 'Saved notation');
       update();
-      $('#transpose').value = existing.settings?.transpose || 0;
+      $('#transpose').value = (existing.settings || {}).transpose || 0;
       openStep(3, { scroll: false });
-      if (existing.originals?.length) await loadPages(originalSources(existing));
+      if ((existing.originals || []).length) await loadPages(originalSources(existing));
     } catch (e) {
       $('#status').innerHTML = errorHTML(e, 'Could not load that tune');
     }

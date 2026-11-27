@@ -90,8 +90,11 @@ $('#default-allowed').addEventListener('change', async (ev) => {
   }
 });
 
-try { draw(await api('admin/users')); }
-catch (e) { $('#users').innerHTML = `<li>${errorHTML(e, 'Could not load the users')}</li>`; }
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try { draw(await api('admin/users')); }
+  catch (e) { $('#users').innerHTML = `<li>${errorHTML(e, 'Could not load the users')}</li>`; }
+})();
 </script>
 </body>
 </html>

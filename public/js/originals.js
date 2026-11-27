@@ -2,7 +2,7 @@
 
 let pdfjsPromise = null;
 function pdfjs() {
-  pdfjsPromise ??= import(new URL('../vendor/pdf.min.mjs', import.meta.url).href).then((lib) => {
+  if (!pdfjsPromise) pdfjsPromise = import(new URL('../vendor/pdf.min.mjs', import.meta.url).href).then((lib) => {
     lib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.min.mjs', import.meta.url).href;
     return lib;
   });
@@ -11,12 +11,24 @@ function pdfjs() {
 
 export const ACCEPTED = ['application/pdf', 'image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
+/** A drawable image from a Blob: createImageBitmap needs Safari 15, so older browsers use an <img>. */
+function loadImage(blob) {
+  if (window.createImageBitmap) return createImageBitmap(blob);
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This browser could not read the image')); };
+    img.src = url;
+  });
+}
+
 /** Render every page of the given sources (File/Blob or {url,type}) to canvases. */
 export async function renderPages(sources, { maxSide = 2200 } = {}) {
   const pages = [];
   for (const src of sources) {
     const type = src.type;
-    const buf = src.url ? await (await fetch(src.url)).arrayBuffer() : await src.arrayBuffer();
+    const buf = src.url ? await (await fetch(src.url)).arrayBuffer() : await new Response(src).arrayBuffer(); // (Blob.arrayBuffer needs Safari 14)
     if (type === 'application/pdf') {
       const lib = await pdfjs();
       const doc = await lib.getDocument({ data: new Uint8Array(buf) }).promise;
@@ -35,7 +47,7 @@ export async function renderPages(sources, { maxSide = 2200 } = {}) {
         pages.push({ canvas, label: `${src.name || 'PDF'} · page ${n}` });
       }
     } else {
-      const img = await createImageBitmap(new Blob([buf], { type }));
+      const img = await loadImage(new Blob([buf], { type }));
       const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
       const canvas = document.createElement('canvas');
       canvas.width = Math.round(img.width * scale);

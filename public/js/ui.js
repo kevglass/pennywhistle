@@ -3,7 +3,7 @@ import { fingerNumbers, markFor } from './core.js';
 import { chordDiagramSVG, CHORD_INSTRUMENTS, getChordInstrument, setChordInstrument } from './guitar.js';
 
 export const $ = (sel, root = document) => root.querySelector(sel);
-export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 /** URL of an API route, relative to the page (works when hosted in a sub-folder). */
 export const apiUrl = (route) => `api/index.php?r=${route.split('/').map(encodeURIComponent).join('/')}`;
@@ -36,7 +36,7 @@ export const loginUrl = (newTab = false) => (newTab ? 'login.html?then=close'
  * sign-in page instead; newTab keeps this page (and any unsaved work) open.
  */
 export function errorHTML(e, prefix = '', { newTab = false } = {}) {
-  if (e?.signIn) {
+  if (e && e.signIn) {
     return `<div class="signin-needed"><span>${newTab ? 'Your sign-in has expired. Sign in again, then try again here.' : 'You need to sign in to see this.'}</span>`
       + `<a class="btn primary" href="${esc(loginUrl(newTab))}"${newTab ? ' target="_blank" rel="opener"' : ''}>Sign in</a></div>`;
   }
@@ -45,7 +45,7 @@ export function errorHTML(e, prefix = '', { newTab = false } = {}) {
 
 export async function signOut() {
   await fetch(apiUrl('auth/logout'), { method: 'POST' }).catch(() => {});
-  try { window.google?.accounts.id.disableAutoSelect(); } catch { /* not loaded */ }
+  try { if (window.google) window.google.accounts.id.disableAutoSelect(); } catch { /* not loaded */ }
   location.href = 'login.html';
 }
 
@@ -98,7 +98,7 @@ const pretty = (n) => n.replace('#', '♯').replace(/b(\d|$)/, '♭$1');
 const loaded = {};
 export function loadScript(rel) {
   const url = new URL(rel, import.meta.url).href;
-  loaded[url] ??= new Promise((resolve, reject) => {
+  if (!loaded[url]) loaded[url] = new Promise((resolve, reject) => {
     const s = document.createElement('script');
     s.src = url;
     s.onload = resolve;
@@ -190,8 +190,10 @@ const PLAYER_KEY = 'pw-player-collapsed';
 const playerCollapsed = () => document.body.classList.contains('player-collapsed');
 function setPlayerCollapsed(collapsed) {
   const player = document.querySelector('.player');
-  player?.classList.toggle('collapsed', collapsed);
-  player?.classList.remove('show-settings');
+  if (player) {
+    player.classList.toggle('collapsed', collapsed);
+    player.classList.remove('show-settings');
+  }
   document.body.classList.toggle('player-collapsed', collapsed);
   const btn = document.querySelector('.player-toggle');
   if (btn) {
@@ -234,7 +236,7 @@ const MUTE_KEY = 'pw-muted';
 const SPEAKER = '<path d="M4 9h3l5-4v14l-5-4H4z" fill="currentColor"/>';
 const muteIcon = (muted) => `<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" stroke="currentColor" stroke-width="2" stroke-linecap="round" fill="none">${SPEAKER}${
   muted ? '<path d="M16 9l5 6M21 9l-5 6"/>' : '<path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/>'}</svg>`;
-export const isMuted = () => document.querySelector('.mute-toggle')?.getAttribute('aria-pressed') === 'true';
+export const isMuted = () => { const b = document.querySelector('.mute-toggle'); return !!b && b.getAttribute('aria-pressed') === 'true'; };
 function setMuted(btn, muted) {
   btn.setAttribute('aria-pressed', String(muted));
   btn.title = muted ? 'Muted: notes highlight without sound' : 'Mute (follow along without sound)';
@@ -284,7 +286,8 @@ function fullscreenButton() {
 }
 document.addEventListener('click', (e) => {
   if (!e.target.closest('#fullscreen-toggle')) return;
-  e.target.closest('details')?.removeAttribute('open');
+  const menu = e.target.closest('details');
+  if (menu) menu.removeAttribute('open');
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   else document.documentElement.requestFullscreen().catch(() => {});
 });
@@ -311,11 +314,19 @@ setTimeout(showUser);
 {
   const head = document.getElementById('top');
   // --bar-h: the top bar alone, which scrolls away on a phone held sideways (see app.css)
-  if (head) new ResizeObserver(() => {
+  const update = () => {
     const root = document.documentElement.style;
     root.setProperty('--head-h', `${head.offsetHeight}px`);
-    root.setProperty('--bar-h', `${head.querySelector('.topbar')?.offsetHeight || 0}px`);
-  }).observe(head);
+    root.setProperty('--bar-h', `${(head.querySelector('.topbar') || {}).offsetHeight || 0}px`);
+  };
+  if (head && window.ResizeObserver) new ResizeObserver(update).observe(head);
+  else if (head) {
+    // Safari before 13.1: re-measure whenever the header's content or classes change, or the window resizes
+    new MutationObserver(update).observe(head, { attributes: true, childList: true, subtree: true });
+    window.addEventListener('resize', update);
+    window.addEventListener('load', update);
+    update();
+  }
 }
 
 /** API route of a tune: your own, or a friend's (read-only, tune.owner is set). */
@@ -325,7 +336,7 @@ export const tuneRoute = (id, owner) => (owner ? `friends/${owner}/tunes/${id}` 
 export const tuneHref = (id, owner) => `tune.html?id=${encodeURIComponent(id)}${owner ? `&owner=${encodeURIComponent(owner)}` : ''}`;
 
 export function originalSources(tune) {
-  const base = tuneRoute(tune.id, tune.owner?.sub);
+  const base = tuneRoute(tune.id, tune.owner && tune.owner.sub);
   return (tune.originals || []).map((o) => ({ url: apiUrl(`${base}/files/${o.file}`), type: o.type, name: o.originalName }));
 }
 
@@ -348,9 +359,10 @@ export const COPYRIGHT_STATE = {
 
 /** A badge for a tune's license status (the summary on hover); a button that opens the details when clickable. */
 export function licenseBadge(license, { button = false } = {}) {
-  const s = LICENSE_STATUS[license?.status] || LICENSE_STATUS.unknown;
-  const tip = [license?.license, license?.summary || s.title].filter(Boolean).join(': ');
-  const cls = `badge lic lic-${esc(license?.status || 'unknown')}`;
+  const l = license || {};
+  const s = LICENSE_STATUS[l.status] || LICENSE_STATUS.unknown;
+  const tip = [l.license, l.summary || s.title].filter(Boolean).join(': ');
+  const cls = `badge lic lic-${esc(l.status || 'unknown')}`;
   return button
     ? `<button type="button" class="${cls} show-license" title="${esc(tip)} (click for details)">${s.label}</button>`
     : `<span class="${cls}" title="${esc(tip)}">${s.label}</span>`;
@@ -364,7 +376,7 @@ export function licenseDetailsHTML(lic) {
   const sources = (lic.sources || []).map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a>${x.supports ? `<div class="muted">${esc(x.supports)}</div>` : ''}</li>`).join('');
   return `<p>${esc(lic.summary)}</p>
     <h3>Use in games and videos</h3>
-    <dl>${row('Can I use it?', LICENSE_STATUS[lic.status]?.title)}${row('License', lic.license)}${row('Conditions', lic.conditions)}</dl>
+    <dl>${row('Can I use it?', (LICENSE_STATUS[lic.status] || {}).title)}${row('License', lic.license)}${row('Conditions', lic.conditions)}</dl>
     <h3>Copyright</h3>
     <dl>${row('Copyright', COPYRIGHT_STATE[lic.copyright])}${row('Written by', lic.composer)}${row('Written', lic.written)}${row('Composer died', lic.composerDied)}${row('Owned by', lic.rightsHolder)}${row('Copyright term', expiry)}${row('How we know', lic.copyrightBasis)}${row('Confidence', lic.confidence)}</dl>
     ${lic.copyright ? '' : '<p class="muted small">This check was made before copyright dates were recorded. Check again to add them.</p>'}
@@ -374,12 +386,44 @@ export function licenseDetailsHTML(lic) {
 }
 
 /**
+ * A <dialog> for a pop-up. Safari before 15.4 has no <dialog>, so there it gets just enough of one
+ * (see .dialog-shim in app.css): showModal(), close(value), returnValue, the close event, the
+ * autofocus button, Escape, and a backdrop that closes it when clicked.
+ */
+export function createDialog(className) {
+  const dlg = document.createElement('dialog');
+  dlg.className = className;
+  if (typeof dlg.showModal === 'function') return dlg;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'dialog-backdrop';
+  backdrop.addEventListener('click', () => dlg.close());
+  const onKey = (e) => { if (e.key === 'Escape' || e.key === 'Esc') dlg.close(); };
+  dlg.returnValue = '';
+  dlg.showModal = () => {
+    dlg.classList.add('dialog-shim');
+    dlg.setAttribute('open', '');
+    dlg.parentNode.insertBefore(backdrop, dlg);
+    document.addEventListener('keydown', onKey);
+    const first = dlg.querySelector('[autofocus]');
+    if (first) first.focus();
+  };
+  dlg.close = (value) => {
+    if (!dlg.hasAttribute('open')) return;
+    if (value !== undefined) dlg.returnValue = value;
+    dlg.removeAttribute('open');
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey);
+    dlg.dispatchEvent(new Event('close'));
+  };
+  return dlg;
+}
+
+/**
  * A pop-up with a tune's license details. onCheck (optional) adds a Check again button;
  * it gets the dialog so it can show progress and the new result in it.
  */
 export function showLicenseDialog(title, lic, { onCheck } = {}) {
-  const dlg = document.createElement('dialog');
-  dlg.className = 'license-dialog license-card';
+  const dlg = createDialog('license-dialog license-card');
   const fill = (l, extra = '') => {
     dlg.innerHTML = `<div class="lic-head"><h2>${esc(title)} ${licenseBadge(l)}</h2><button class="btn" type="button" data-close aria-label="Close">✕</button></div>
       ${extra}${licenseDetailsHTML(l)}
@@ -401,8 +445,7 @@ export function showLicenseDialog(title, lic, { onCheck } = {}) {
 // A pop-up in the middle of the screen (instead of the browser's alert() and confirm()); resolves with
 // the button pressed: 'ok', or '' for Cancel, Escape or a click on the backdrop. Blank lines in the message start a new paragraph.
 function popup(title, message, buttons) {
-  const dlg = document.createElement('dialog');
-  dlg.className = 'confirm-dialog';
+  const dlg = createDialog('confirm-dialog');
   const paras = String(message || '').split(/\n\s*\n/).filter((p) => p.trim()).map((p) => `<p>${esc(p)}</p>`).join('');
   dlg.innerHTML = `<h2>${esc(title)}</h2>${paras}<div class="row">${buttons}</div>`;
   return new Promise((resolve) => {

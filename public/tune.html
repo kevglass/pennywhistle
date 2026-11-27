@@ -84,7 +84,7 @@ import { buildDisplayAbc } from './js/core.js';
 import { TabView, Player, tone, defaultBpm } from './js/render.js';
 import { CHORD_INSTRUMENTS, getChordInstrument } from './js/guitar.js';
 import { renderPages, showPages } from './js/originals.js';
-import { $, api, esc, topbar, renderNow, renderChordList, originalSources, tabStyleControl, instrumentControl, chordInstrumentControl, errorHTML, loginUrl, tuneRoute, isMuted, licenseBadge, checkLicense, showLicenseDialog, setFavourite, deleteTune, messageDialog } from './js/ui.js';
+import { $, api, esc, topbar, renderNow, renderChordList, originalSources, tabStyleControl, instrumentControl, chordInstrumentControl, errorHTML, loginUrl, tuneRoute, isMuted, licenseBadge, checkLicense, showLicenseDialog, setFavourite, deleteTune, messageDialog, createDialog } from './js/ui.js';
 
 $('#top').insertAdjacentHTML('afterbegin', topbar());
 const params = new URLSearchParams(location.search);
@@ -169,84 +169,87 @@ async function setOriginal(show) {
   view.render(displayAbc);
 }
 
-try {
-  tune = await api(tuneRoute(id, owner));
-  document.title = tune.title;
-  $('#title').textContent = tune.title;
-  const t = tune.tab || {};
-  $('#meta').innerHTML = [
-    tune.publicDomain ? '<span class="badge accent">Public domain</span>'
-      : tune.owner ? `<span class="badge accent">From ${esc(tune.owner.name || tune.owner.email)}’s library</span>`
-      : tune.sharedBy && `<span class="badge accent" title="Copied into your library ${new Date(tune.sharedBy.at).toLocaleDateString()}">Shared by ${esc(tune.sharedBy.name || tune.sharedBy.email)}</span>`,
-    tune.composer && `<span class="badge">${esc(tune.composer)}</span>`,
-    t.key && `<span class="badge accent">Key ${esc(t.key)}</span>`,
-    t.meter && `<span class="badge">${esc(t.meter)}</span>`,
-    tune.settings?.transpose ? `<span class="badge">transposed ${tune.settings.transpose > 0 ? '+' : ''}${tune.settings.transpose} from the original</span>` : '',
-    `<span class="badge">approved ${new Date(tune.updatedAt).toLocaleDateString()}</span>`,
-  ].filter(Boolean).join('');
-  $('#meta').insertAdjacentHTML('beforeend', '<span id="license-slot" aria-live="polite"></span>');
-  canCheck = !!(await api('config').catch(() => ({}))).licenseCheck;
-  renderLicense();
-  renderFavourite();
-  $('#edit').href = `editor.html?id=${encodeURIComponent(tune.id)}`;
-  if (tune.owner) $('#edit').hidden = $('#delete').hidden = true;
-  else $('#share').hidden = false;
-  $('#json').href = URL.createObjectURL(new Blob([JSON.stringify(tune, null, 2)], { type: 'application/json' }));
-  $('#json').download = `${tune.id}.json`;
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try {
+    tune = await api(tuneRoute(id, owner));
+    document.title = tune.title;
+    $('#title').textContent = tune.title;
+    const t = tune.tab || {};
+    $('#meta').innerHTML = [
+      tune.publicDomain ? '<span class="badge accent">Public domain</span>'
+        : tune.owner ? `<span class="badge accent">From ${esc(tune.owner.name || tune.owner.email)}’s library</span>`
+        : tune.sharedBy && `<span class="badge accent" title="Copied into your library ${new Date(tune.sharedBy.at).toLocaleDateString()}">Shared by ${esc(tune.sharedBy.name || tune.sharedBy.email)}</span>`,
+      tune.composer && `<span class="badge">${esc(tune.composer)}</span>`,
+      t.key && `<span class="badge accent">Key ${esc(t.key)}</span>`,
+      t.meter && `<span class="badge">${esc(t.meter)}</span>`,
+      tune.settings && tune.settings.transpose ? `<span class="badge">transposed ${tune.settings.transpose > 0 ? '+' : ''}${tune.settings.transpose} from the original</span>` : '',
+      `<span class="badge">approved ${new Date(tune.updatedAt).toLocaleDateString()}</span>`,
+    ].filter(Boolean).join('');
+    $('#meta').insertAdjacentHTML('beforeend', '<span id="license-slot" aria-live="polite"></span>');
+    canCheck = !!(await api('config').catch(() => ({}))).licenseCheck;
+    renderLicense();
+    renderFavourite();
+    $('#edit').href = `editor.html?id=${encodeURIComponent(tune.id)}`;
+    if (tune.owner) $('#edit').hidden = $('#delete').hidden = true;
+    else $('#share').hidden = false;
+    $('#json').href = URL.createObjectURL(new Blob([JSON.stringify(tune, null, 2)], { type: 'application/json' }));
+    $('#json').download = `${tune.id}.json`;
 
-  displayAbc = tune.displayAbc || buildDisplayAbc(tune.abc, tune.settings || {}).abc;
-  view.render(displayAbc);
-  drawChords();
-  tabStyleControl($('#style'), () => view.render(displayAbc));
-  $('#pdf').addEventListener('click', async () => {
-    const btn = $('#pdf');
-    btn.disabled = true;
-    const label = btn.innerHTML;
-    btn.textContent = 'Making PDF…';
-    try {
-      const { downloadPdf } = await import('./js/pdf.js');
-      await downloadPdf({
-        displayAbc, title: tune.title, composer: tune.composer, key: t.key, meter: t.meter,
-        chords: t.chordsUsed || [], chordInstrument: getChordInstrument(), filename: `${tune.id}-whistle-tab.pdf`,
-      });
-    } catch (e) {
-      messageDialog('Could not make the PDF', e.message);
-    } finally {
-      btn.disabled = false;
-      btn.innerHTML = label;
-    }
-  });
-  // in the player settings and the More menu
-  document.querySelectorAll('.mp3').forEach((btn) => btn.addEventListener('click', async () => {
-    const label = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = 'Making MP3…';
-    try {
-      const bpm = Number($('#tempo').value), chords = $('#guitar').checked, inst = $('#instrument').value, chordInst = getChordInstrument();
-      const { downloadMp3 } = await import('./js/mp3.js');
-      const sound = inst === 'pennywhistle' ? '' : `-${inst.replace(/_/g, '-')}`;
-      await downloadMp3(view, bpm, { chords, filename: `${tune.id}-${bpm}bpm${sound}${chords ? `-${chordInst.replace(/_/g, '-')}` : ''}.mp3` });
-    } catch (e) {
-      messageDialog('Could not make the MP3', e.message);
-    } finally {
-      btn.disabled = false;
-      btn.textContent = label;
-      const more = btn.closest('details');
-      if (more) more.open = false;
-    }
-  }));
-  $('#tempo').value = defaultBpm(view.visual);
-  $('#tempo-v').textContent = $('#tempo').value;
+    displayAbc = tune.displayAbc || buildDisplayAbc(tune.abc, tune.settings || {}).abc;
+    view.render(displayAbc);
+    drawChords();
+    tabStyleControl($('#style'), () => view.render(displayAbc));
+    $('#pdf').addEventListener('click', async () => {
+      const btn = $('#pdf');
+      btn.disabled = true;
+      const label = btn.innerHTML;
+      btn.textContent = 'Making PDF…';
+      try {
+        const { downloadPdf } = await import('./js/pdf.js');
+        await downloadPdf({
+          displayAbc, title: tune.title, composer: tune.composer, key: t.key, meter: t.meter,
+          chords: t.chordsUsed || [], chordInstrument: getChordInstrument(), filename: `${tune.id}-whistle-tab.pdf`,
+        });
+      } catch (e) {
+        messageDialog('Could not make the PDF', e.message);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = label;
+      }
+    });
+    // in the player settings and the More menu
+    document.querySelectorAll('.mp3').forEach((btn) => btn.addEventListener('click', async () => {
+      const label = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = 'Making MP3…';
+      try {
+        const bpm = Number($('#tempo').value), chords = $('#guitar').checked, inst = $('#instrument').value, chordInst = getChordInstrument();
+        const { downloadMp3 } = await import('./js/mp3.js');
+        const sound = inst === 'pennywhistle' ? '' : `-${inst.replace(/_/g, '-')}`;
+        await downloadMp3(view, bpm, { chords, filename: `${tune.id}-${bpm}bpm${sound}${chords ? `-${chordInst.replace(/_/g, '-')}` : ''}.mp3` });
+      } catch (e) {
+        messageDialog('Could not make the MP3', e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+        const more = btn.closest('details');
+        if (more) more.open = false;
+      }
+    }));
+    $('#tempo').value = defaultBpm(view.visual);
+    $('#tempo-v').textContent = $('#tempo').value;
 
-  if (tune.originals?.length) {
-    $('#toggle-original').hidden = false;
-    $('#toggle-original').addEventListener('click', () => setOriginal($('#original').hidden));
+    if ((tune.originals || []).length) {
+      $('#toggle-original').hidden = false;
+      $('#toggle-original').addEventListener('click', () => setOriginal($('#original').hidden));
+    }
+  } catch (e) {
+    $('#title').textContent = e.signIn ? 'Sign in needed' : 'Tune not found';
+    $('#tab').innerHTML = `<p>${errorHTML(e)}</p>${e.signIn ? '' : '<p><a href="./">Back to the library</a></p>'}`;
+    document.querySelectorAll('.actions .btn, .player').forEach((b) => (b.hidden = true));
   }
-} catch (e) {
-  $('#title').textContent = e.signIn ? 'Sign in needed' : 'Tune not found';
-  $('#tab').innerHTML = `<p>${errorHTML(e)}</p>${e.signIn ? '' : '<p><a href="./">Back to the library</a></p>'}`;
-  document.querySelectorAll('.actions .btn, .player').forEach((b) => (b.hidden = true));
-}
+})();
 
 $('#tempo').addEventListener('input', () => { $('#tempo-v').textContent = $('#tempo').value; });
 // The Play button starts from the last tapped note, else carries on from where it was stopped, else from the top;
@@ -262,15 +265,14 @@ instrumentControl($('#instrument'), () => { if (player.playing) startPlay(); });
 /** The chords used, drawn for the chosen chord instrument. */
 function drawChords() {
   $('#chords-head').textContent = `${CHORD_INSTRUMENTS[getChordInstrument()].label} chords in this tune`;
-  if (tune) renderChordList($('#chords'), tune.tab?.chordsUsed || []);
+  if (tune) renderChordList($('#chords'), (tune.tab || {}).chordsUsed || []);
 }
 chordInstrumentControl($('#guitar'), $('#chord-instrument'), () => { drawChords(); if (player.playing) startPlay(); });
 $('#print').addEventListener('click', () => window.print());
 
 // Share: copy this tune into a friend's library, where it becomes their own tune.
 $('#share').addEventListener('click', async () => {
-  const dlg = document.createElement('dialog');
-  dlg.className = 'license-dialog license-card';
+  const dlg = createDialog('license-dialog license-card');
   dlg.innerHTML = `<div class="lic-head"><h2>Share “${esc(tune.title)}”</h2><button class="btn" type="button" data-close aria-label="Close">✕</button></div>
     <p class="muted small">The tune is copied into your friend’s library as their own: they can edit it, and your changes won’t reach their copy.</p>
     <ul class="person-list"><li class="muted"><span class="spinner" aria-hidden="true"></span>Loading friends…</li></ul>`;

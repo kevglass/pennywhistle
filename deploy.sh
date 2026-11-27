@@ -59,6 +59,11 @@ else
   die "vendor/ is missing. Install Composer (https://getcomposer.org) and run: composer install"
 fi
 php -l app/api.php >/dev/null && php -l public/api/index.php >/dev/null && echo "PHP syntax OK"
+# Older iPhones and iPads (Safari 12) can't parse these operators: the page would load blank (see README).
+if grep -nE '\?\.[^0-9]|\?\?|\|\|=|&&=' public/js/*.js public/*.html; then
+  die "The lines above use ?. ?? ||= or &&=, which Safari 12 (iOS 12) can't run. Rewrite them (see README, Browser support)."
+fi
+echo "JavaScript runs on Safari 12"
 
 # ---------------------------------------------------------------- upload
 say "Uploading to ${DEPLOY_HOST}:${DEPLOY_PATH}"

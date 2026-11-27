@@ -94,15 +94,18 @@ $('#list').addEventListener('click', async (e) => {
   }
 });
 
-try {
-  [{ tunes }, { licenseCheck: canCheck }] = await Promise.all([api('admin/licenses'), api('config').catch(() => ({}))]);
-  canCheck = !!canCheck;
-  if (!canCheck) {
-    $('#note').hidden = false;
-    $('#note').textContent = 'Your account can’t run license checks: add it to LICENSE_CHECKERS in the server .env file.';
-  }
-  draw();
-} catch (e) { $('#list').innerHTML = `<p>${errorHTML(e, 'Could not load the tunes')}</p>`; }
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try {
+    [{ tunes }, { licenseCheck: canCheck }] = await Promise.all([api('admin/licenses'), api('config').catch(() => ({}))]);
+    canCheck = !!canCheck;
+    if (!canCheck) {
+      $('#note').hidden = false;
+      $('#note').textContent = 'Your account can’t run license checks: add it to LICENSE_CHECKERS in the server .env file.';
+    }
+    draw();
+  } catch (e) { $('#list').innerHTML = `<p>${errorHTML(e, 'Could not load the tunes')}</p>`; }
+})();
 </script>
 </body>
 </html>

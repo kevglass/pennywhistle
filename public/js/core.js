@@ -110,7 +110,7 @@ const MODES = {
 function keyInfo(key) {
   const root = key && key.root && key.root !== 'none' && key.root !== 'HP' ? key.root : 'C';
   const acc = key && key.acc === '#' ? 1 : key && key.acc === 'b' ? -1 : 0;
-  const tonic = mod((LETTER_PC[root] ?? 0) + acc, 12);
+  const tonic = mod((LETTER_PC[root] || 0) + acc, 12);
   const modeKey = ((key && key.mode) || '').toLowerCase().slice(0, 3);
   const scale = MODES[modeKey] || MODES[''];
   const isMinor = scale[2] === 3;

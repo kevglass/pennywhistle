@@ -62,7 +62,7 @@
 <script type="module">
 // Standalone on purpose: no app modules are needed to sign in.
 const $ = (sel) => document.querySelector(sel);
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 async function api(route, opts = {}) {
   const res = await fetch(`api/index.php?r=${route}`, { ...opts, headers: opts.body ? { 'Content-Type': 'application/json' } : {} });
   const data = await res.json().catch(() => ({}));
@@ -126,12 +126,13 @@ const forms = {
     <button class="btn primary">Save password and sign in</button></form>`,
 };
 
-function show(name, email = $('#form input[name=email]')?.value || '') {
+function show(name, email = ($('#form input[name=email]') || {}).value || '') {
   $('#form').innerHTML = forms[name](email);
   $('#google-button').hidden = $('#or').hidden = !(googleReady && name === 'signin');
   say('');
   $('#form form').dataset.form = name;
-  $('#form input:not([value]), #form input[value=""]')?.focus();
+  const empty = $('#form input:not([value]), #form input[value=""]');
+  if (empty) empty.focus();
 }
 
 /** "Check your email" with a way back to signing in (and optionally a button to send the email again). */
@@ -140,13 +141,14 @@ function sent(html, resendTo) {
     <div class="links">${resendTo ? '<button type="button" class="linkbtn" id="resend">Send it again</button>' : ''}<button type="button" class="linkbtn" data-show="signin">Back to sign in</button></div></form>`;
   $('#google-button').hidden = $('#or').hidden = true;
   say('');
-  $('#resend')?.addEventListener('click', async () => {
+  if ($('#resend')) $('#resend').addEventListener('click', async () => {
     try { await post('auth/resend', { email: resendTo }); say('<span class="muted small">Sent. If you asked a moment ago, use the link in the email you already have.</span>'); } catch (e) { fail(e); }
   });
 }
 
 $('#form').addEventListener('click', (e) => {
-  const to = e.target.closest('[data-show]')?.dataset.show;
+  const link = e.target.closest('[data-show]');
+  const to = link && link.dataset.show;
   if (to) show(to);
 });
 
@@ -163,7 +165,7 @@ $('#form').addEventListener('submit', async (e) => {
         try {
           await post('auth/login', data);
         } catch (err) {
-          if (err.data?.unverified) {
+          if (err.data && err.data.unverified) {
             sent(esc(err.message), data.email);
             return;
           }
@@ -196,7 +198,7 @@ $('#form').addEventListener('submit', async (e) => {
 
 async function setUpGoogle(googleClientId) {
   if (!googleClientId) return; // email + password only on this server
-  for (let i = 0; !window.google?.accounts?.id; i++) {
+  for (let i = 0; !(window.google && window.google.accounts && window.google.accounts.id); i++) {
     if (i > 200) { say('<span class="muted small">Google sign-in could not load (check content blockers), but you can sign in with your email.</span>'); return; }
     await new Promise((r) => setTimeout(r, 50));
   }
@@ -206,36 +208,39 @@ async function setUpGoogle(googleClientId) {
     size: 'large', shape: 'pill', text: 'signin_with',
   });
   googleReady = true;
-  if ($('#form form')?.dataset.form === 'signin') $('#google-button').hidden = $('#or').hidden = false;
+  if ($('#form form') && $('#form form').dataset.form === 'signin') $('#google-button').hidden = $('#or').hidden = false;
   google.accounts.id.prompt(); // One Tap, when the browser allows it
 }
 
-try {
-  const link = window.pwToken;
-  if (link?.kind === 'verify') {
-    busy('Confirming your email');
-    try {
-      await post('auth/verify', { token: link.token });
-      done();
-    } catch (e) {
-      show('signin');
-      fail(e);
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try {
+    const link = window.pwToken;
+    if (link && link.kind === 'verify') {
+      busy('Confirming your email');
+      try {
+        await post('auth/verify', { token: link.token });
+        done();
+      } catch (e) {
+        show('signin');
+        fail(e);
+      }
+    } else if (link && link.kind === 'reset') {
+      show('reset');
+    } else {
+      // Already signed in? Skip straight to the app.
+      const me = await fetch('api/index.php?r=auth/me');
+      if (me.ok) done();
+      else {
+        show('signin');
+        const { googleClientId } = await api('config');
+        await setUpGoogle(googleClientId);
+      }
     }
-  } else if (link?.kind === 'reset') {
-    show('reset');
-  } else {
-    // Already signed in? Skip straight to the app.
-    const me = await fetch('api/index.php?r=auth/me');
-    if (me.ok) done();
-    else {
-      show('signin');
-      const { googleClientId } = await api('config');
-      await setUpGoogle(googleClientId);
-    }
+  } catch (e) {
+    fail(e);
   }
-} catch (e) {
-  fail(e);
-}
+})();
 </script>
 </body>
 </html>

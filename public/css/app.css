@@ -408,6 +408,9 @@ button.badge.lic { border: none; font: inherit; font-size: .75rem; font-weight: 
 button.badge.lic:hover { text-decoration: underline; }
 .license-card h3 { font-size: .95rem; margin: 18px 0 6px; }
 .license-card .lic-sources li + li { margin-top: 6px; }
+/* Safari before 15.4 has no <dialog>: createDialog() in ui.js gives pop-ups these classes instead */
+.dialog-shim { display: block; position: fixed; top: 50%; left: 50%; z-index: 1001; margin: 0; transform: translate(-50%, -50%); max-height: calc(100vh - 32px); overflow: auto; -webkit-overflow-scrolling: touch; }
+.dialog-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 1000; background: rgba(0, 0, 0, .4); }
 .license-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 64px); overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); padding: 18px; box-shadow: var(--shadow); }
 .license-dialog::backdrop { background: rgba(0, 0, 0, .4); }
 .license-dialog .row { margin-top: 14px; }

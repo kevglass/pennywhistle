@@ -3,6 +3,9 @@
 import { analyzeTune, fingerNumbers, markFor } from './core.js';
 import { chordFrets, CHORD_INSTRUMENTS, getChordInstrument } from './guitar.js';
 
+// v, or d when v is null or undefined: the nullish operator, which Safari 12 can't parse (see README)
+const ifNull = (v, d) => (v == null ? d : v);
+
 // vertical room reserved under each system for the tab row
 const tabHeight = () => (getTabStyle() === 'holes' ? 103 : 45) + (getShowNoteNames() ? 15 : 0);
 
@@ -51,7 +54,7 @@ export function setShowNoteNames(on) { try { localStorage.setItem(NOTE_NAMES_KEY
 // a larger score on phones and tablets, where it can be hard to read (touch screens only)
 const LARGE_SCORE_KEY = 'pw-large-score';
 const LARGE_SCALE = 1.5;
-export const isTouch = () => !!window.matchMedia?.('(pointer: coarse)').matches;
+export const isTouch = () => !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 export function getLargeScore() {
   if (!isTouch()) return false;
   try { return localStorage.getItem(LARGE_SCORE_KEY) === '1'; } catch { return false; }
@@ -82,7 +85,7 @@ export class TabView {
     wrap.appendChild(scoreEl);
 
     // a larger score is engraved at a narrower width (so fewer bars a line), then scaled up to fit
-    const scale = this.scale ?? getScoreScale();
+    const scale = this.scale != null ? this.scale : getScoreScale();
     const width = Math.max(300, c.clientWidth || 900) / scale;
     const perLine = width < 300 ? 1 : width < 560 ? 2 : width < 860 ? 3 : 4;
     // the title stays its usual size (scaled up, it would run off the narrow score); abcjs' defaults are 20 and 16
@@ -189,8 +192,8 @@ export class TabView {
         if (x == null) return;
         const it = r.item;
         if (it.invisible) return;
-        const next = xs.slice(j + 1).find((v) => v != null) ?? lineEnd;
-        const prev = xs.slice(0, j).reverse().find((v) => v != null) ?? -Infinity;
+        const next = ifNull(xs.slice(j + 1).find((v) => v != null), lineEnd);
+        const prev = ifNull(xs.slice(0, j).reverse().find((v) => v != null), -Infinity);
         r.tabX = x;
         r.tabNext = next;
         const cell = document.createElement('button');
@@ -248,7 +251,7 @@ export class TabView {
     if (this.selected >= 0) {
       const prev = this.refs[this.selected];
       if (prev && prev.svgEl) prev.svgEl.classList.remove('note-active');
-      this.cells[this.selected]?.classList.remove('active');
+      if (this.cells[this.selected]) this.cells[this.selected].classList.remove('active');
     }
     this.selected = i;
     if (i < 0) return;
@@ -306,6 +309,18 @@ export function defaultBpm(visual) {
 // ----------------------------------------------------------------- audio
 
 let ctx = null;
+const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+// Older Safari (webkit-prefixed Web Audio, before 14.1) takes callbacks and returns no promise
+// from decodeAudioData and startRendering; these work on both.
+const decode = (a, data) => new Promise((resolve, reject) => {
+  const p = a.decodeAudioData(data, resolve, reject);
+  if (p && p.catch) p.catch(reject);
+});
+const renderOffline = (a) => new Promise((resolve, reject) => {
+  a.oncomplete = (e) => resolve(e.renderedBuffer);
+  const p = a.startRendering();
+  if (p && p.then) p.then(resolve, reject);
+});
 function audio() {
   if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
   if (ctx.state === 'suspended') ctx.resume();
@@ -345,14 +360,14 @@ let samples = []; // { midi, loopStart, loopEnd, buffer }, sorted by pitch
 let samplesLoading = null, samplesReady = false;
 export function loadSamples() {
   if (!samplesLoading) {
-    const decoder = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+    const decoder = new OfflineCtx(1, 1, 44100);
     const get = (name, opts) => fetch(new URL(name, SAMPLE_DIR), opts).then((r) => (r.ok ? r : Promise.reject(new Error(`${name}: ${r.status}`))));
     const next = [];
     // the manifest is always revalidated; each file's ?v= changes whenever its content does
     samplesLoading = get('samples.json', { cache: 'no-cache' }).then((r) => r.json())
       .then((list) => Promise.all(list.map((s) => get(s.v ? `${s.file}?v=${s.v}` : s.file)
         .then((r) => r.arrayBuffer())
-        .then((b) => decoder.decodeAudioData(b))
+        .then((b) => decode(decoder, b))
         .then((buffer) => { next.push({ ...s, buffer }); })
         .catch(() => { /* a missing file just leaves a gap the others cover */ }))))
       .then(() => { samples = next.sort((x, y) => x.midi - y.midi); })
@@ -413,10 +428,10 @@ const gmMidi = (midi) => Math.min(108, Math.max(21, Math.round(midi))); // A0..C
 function loadGmNote(inst, midi) {
   const key = `${inst}:${midi}`;
   if (!gmNotes.has(key)) {
-    gmDecoder ||= new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, 1, 44100);
+    if (!gmDecoder) gmDecoder = new OfflineCtx(1, 1, 44100);
     gmNotes.set(key, fetch(`${SOUNDFONT}${inst}-mp3/${NOTE_NAMES[midi % 12]}${Math.floor(midi / 12) - 1}.mp3`)
       .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${inst} ${midi}: ${r.status}`))))
-      .then((b) => gmDecoder.decodeAudioData(b))
+      .then((b) => decode(gmDecoder, b))
       .then((buffer) => {
         // level-match the instruments: scale by the loudness of the note's first second
         const d = buffer.getChannelData(0), n = Math.min(d.length, buffer.sampleRate);
@@ -448,7 +463,7 @@ function instrumentReady(midis, inst) {
  */
 export function tone(midi, start, dur, level = 0.2, context = null, { fadeIn = 0, fadeOut = 0, instrument = getInstrument() } = {}) {
   const a = context || audio(); // context: e.g. an OfflineAudioContext for rendering
-  const t0 = Math.max(start ?? a.currentTime, a.currentTime);
+  const t0 = Math.max(ifNull(start, a.currentTime), a.currentTime);
   if (instrument !== WHISTLE) {
     const note = gmReady.get(`${instrument}:${gmMidi(midi)}`);
     if (note) return gmTone(a, note, t0, t0 + dur, level, fadeOut);
@@ -669,7 +684,7 @@ function pluck(sr, midi, decay = 0.996, tone = 0.5) {
  * at the same pace whatever note the meter counts in.
  */
 function strokes(pattern, span, { beat, split }) {
-  let every = { strum: Infinity, beat, downup: beat / split, roll: beat / split }[pattern] ?? Infinity;
+  let every = ifNull({ strum: Infinity, beat, downup: beat / split, roll: beat / split }[pattern], Infinity);
   if (every < 0.14) every = beat; // faster than hands can go: one stroke a beat
   const out = [];
   for (let t = 0, k = 0; t < span - 0.02 && (k === 0 || every !== Infinity); t += every, k++) {
@@ -779,7 +794,7 @@ function schedule(a, v, bpm, order, t, { sound = true, chords = false, instrumen
     if (chords && sound) {
       const chord = v.chordAt[idx] || null, bar = v.refs[idx].measureIndex;
       const last = strums[strums.length - 1];
-      if (chord !== (last?.chord ?? null) || (chord && bar !== last.bar)) strums.push({ t, chord, bar });
+      if (chord !== (last ? ifNull(last.chord, null) : null) || (chord && bar !== last.bar)) strums.push({ t, chord, bar });
     }
     if (it.type === 'note' && sound) {
       // extend through following tied "hold" items
@@ -800,7 +815,7 @@ function schedule(a, v, bpm, order, t, { sound = true, chords = false, instrumen
     if (onItem) onItem(idx, t);
     t += dur;
   });
-  strums.forEach((st, i) => { if (st.chord) strum(a, st.chord, st.t, strums[i + 1]?.t ?? t, beat, chordInstrument); });
+  strums.forEach((st, i) => { if (st.chord) strum(a, st.chord, st.t, (i + 1 < strums.length ? strums[i + 1].t : t), beat, chordInstrument); });
   return t;
 }
 
@@ -813,9 +828,9 @@ export async function renderTune(view, bpm, { chords = false, instrument = getIn
   const lead = 0.15, tail = 1.5; // let the last note and the room ring out
   const len = schedule(null, view, bpm, order, 0, { sound: false }) + lead + tail;
   const rate = 44100;
-  const a = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(2, Math.ceil(len * rate), rate);
+  const a = new OfflineCtx(2, Math.ceil(len * rate), rate);
   schedule(a, view, bpm, order, lead, { chords, instrument, chordInstrument });
-  return a.startRendering();
+  return renderOffline(a);
 }
 
 const noteMidis = (view) => view.items.filter((it) => it.type === 'note').map((it) => it.midi);

@@ -17,7 +17,7 @@ function el(name, attrs = {}, text) {
 }
 
 // Standard PDF fonts only cover Latin-1, so swap symbols they lack.
-const pdfText = (s) => String(s ?? '')
+const pdfText = (s) => String(s == null ? '' : s)
   .replace(/♯/g, '#').replace(/♭/g, 'b').replace(/[–—]/g, '-').replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
   .replace(/⅓/g, '1/3').replace(/⅔/g, '2/3').replace(/⅛/g, '1/8').replace(/⅙/g, '1/6').replace(/·/g, '-');
 
@@ -92,7 +92,7 @@ export async function downloadPdf({ displayAbc, title, composer, key, meter, cho
   try {
     const view = new TabView(host, { scale: 1 });
     view.render(displayAbc);
-    if (!view.lineBoxes?.length) throw new Error('Nothing to export');
+    if (!(view.lineBoxes && view.lineBoxes.length)) throw new Error('Nothing to export');
 
     const doc = new jsPDF({ unit: 'mm', format: 'a4' });
     const M = 14, PW = 210, PH = 297, W = PW - 2 * M;

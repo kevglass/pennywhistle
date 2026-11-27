@@ -93,7 +93,7 @@ $('#add').addEventListener('submit', async (ev) => {
   try {
     const res = await post('friends/request', { email });
     draw(res);
-    $('#add-status').textContent = MESSAGES[res.status]?.(email) ?? 'Done.';
+    $('#add-status').textContent = (MESSAGES[res.status] ? MESSAGES[res.status](email) : '') || 'Done.';
     $('#email').value = '';
   } catch (e) {
     $('#add-status').innerHTML = errorHTML(e);
@@ -132,8 +132,11 @@ document.addEventListener('click', async (ev) => {
   }
 });
 
-try { draw(await api('friends')); }
-catch (e) { $('#friends').innerHTML = `<li>${errorHTML(e, 'Could not load your friends')}</li>`; }
+// (not top-level await, which needs Safari 15)
+(async () => {
+  try { draw(await api('friends')); }
+  catch (e) { $('#friends').innerHTML = `<li>${errorHTML(e, 'Could not load your friends')}</li>`; }
+})();
 </script>
 </body>
 </html>
